@@ -1,0 +1,572 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Interview</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎤</text></svg>">
+</head>
+<body class="interview-page">
+  <main class="interview-container">
+    <!-- Progress Indicator -->
+    <div class="progress-bar">
+      <div class="progress-fill" id="progress-fill"></div>
+      <span class="progress-text" id="progress-text">Question 1 of {{ questions|length }}</span>
+    </div>
+
+    <!-- Question Display -->
+    <div class="question-section">
+      <h1 id="question-text" class="question-text">Loading...</h1>
+      <div class="timer-container">
+        <svg class="timer-circle" viewBox="0 0 120 120">
+          <circle class="timer-bg" cx="60" cy="60" r="54"></circle>
+          <circle class="timer-progress" cx="60" cy="60" r="54" id="timer-circle"></circle>
+        </svg>
+        <span class="timer-text" id="timer-text">30</span>
+      </div>
+      
+      <!-- Transcript Display (under timer) -->
+      <div class="transcript-container" id="transcript-container" style="display: none;">
+        <p class="transcript-label">Your answer:</p>
+        <p class="transcript-text" id="transcript-text"></p>
+      </div>
+    </div>
+
+    <!-- Video Preview (only visible during interview) -->
+    <div class="video-container" id="video-container" style="display: none;">
+      <video id="camera-preview" autoplay playsinline muted></video>
+    </div>
+
+    <!-- Control Buttons -->
+    <div class="control-buttons">
+      <button id="prev-btn" class="btn-secondary" style="display: none;">← Previous</button>
+      <button id="next-btn" class="btn-primary">Next Question →</button>
+      <button id="finish-btn" class="btn-success" style="display: none;">Finish Interview</button>
+    </div>
+
+    <!-- Status Message -->
+    <p class="status-message" id="status-message">Preparing interview...</p>
+  </main>
+
+  <script>
+    const questions = {{ questions|tojson }};
+    const timerDuration = {{ timer_duration }};
+    
+    let currentQuestionIndex = 0;
+    let timer = timerDuration;
+    let timerInterval = null;
+    let mediaStream = null;
+    let videoRecorder = null;
+    let audioRecorder = null;
+    let videoChunks = [];
+    let audioChunks = [];
+    let allResponses = [];
+    let recognition = null;
+    let isRecording = false;
+    let isFinished = false;
+
+    const questionText = document.getElementById('question-text');
+    const timerText = document.getElementById('timer-text');
+    const timerCircle = document.getElementById('timer-circle');
+    const progressFill = document.getElementById('progress-fill');
+    const progressText = document.getElementById('progress-text');
+    const statusMessage = document.getElementById('status-message');
+    const transcriptContainer = document.getElementById('transcript-container');
+    const transcriptText = document.getElementById('transcript-text');
+    const videoContainer = document.getElementById('video-container');
+    const cameraPreview = document.getElementById('camera-preview');
+    const prevBtn = document.getElementById('prev-btn');
+    const nextBtn = document.getElementById('next-btn');
+    const finishBtn = document.getElementById('finish-btn');
+
+    // Initialize Speech Recognition
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (SpeechRecognition) {
+      recognition = new SpeechRecognition();
+      recognition.lang = 'en-US';
+      recognition.continuous = true;
+      recognition.interimResults = true;
+
+      recognition.onresult = (event) => {
+        let transcript = '';
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          transcript += event.results[i][0].transcript;
+        }
+        transcriptText.textContent = transcript;
+        if (transcript.trim()) {
+          transcriptContainer.style.display = 'block';
+        }
+      };
+
+      recognition.onerror = (event) => {
+        console.error('Speech recognition error:', event.error);
+      };
+    }
+
+    // Start timer
+    function startTimer() {
+      // Clear any existing timer
+      if (timerInterval) {
+        clearInterval(timerInterval);
+      }
+      
+      timer = timerDuration;
+      updateTimerDisplay();
+      
+      timerInterval = setInterval(() => {
+        timer--;
+        updateTimerDisplay();
+        
+        if (timer <= 0) {
+          clearInterval(timerInterval);
+          timerInterval = null;
+          // Auto-advance when timer expires
+          if (!isFinished) {
+            advanceToNextQuestion();
+          }
+        }
+      }, 1000);
+    }
+
+    function updateTimerDisplay() {
+      timerText.textContent = timer;
+      const progress = (timerDuration - timer) / timerDuration;
+      const circumference = 2 * Math.PI * 54;
+      const offset = circumference * (1 - progress);
+      timerCircle.style.strokeDashoffset = offset;
+      
+      if (timer <= 10) {
+        timerCircle.classList.add('timer-warning');
+      } else {
+        timerCircle.classList.remove('timer-warning');
+      }
+    }
+
+    // Start camera and recording
+    async function startRecording() {
+      try {
+        if (!mediaStream) {
+          mediaStream = await navigator.mediaDevices.getUserMedia({
+            video: { width: 640, height: 360 },
+            audio: true
+          });
+          
+          cameraPreview.srcObject = mediaStream;
+          videoContainer.style.display = 'block';
+        }
+        
+        // Setup video recorder - always create new one for each question
+        videoRecorder = new MediaRecorder(mediaStream, { 
+          mimeType: 'video/webm',
+          videoBitsPerSecond: 2500000 // 2.5 Mbps
+        });
+        videoChunks = [];
+        videoRecorder.ondataavailable = (e) => {
+          if (e.data && e.data.size > 0) {
+            console.log(`Video data available: ${e.data.size} bytes`);
+            videoChunks.push(e.data);
+          }
+        };
+        
+        // Setup audio recorder
+        const audioTrack = mediaStream.getAudioTracks()[0];
+        if (audioTrack) {
+          const audioStream = new MediaStream([audioTrack]);
+          audioRecorder = new MediaRecorder(audioStream, { 
+            mimeType: 'audio/webm',
+            audioBitsPerSecond: 128000 // 128 kbps
+          });
+          audioChunks = [];
+          audioRecorder.ondataavailable = (e) => {
+            if (e.data && e.data.size > 0) {
+              console.log(`Audio data available: ${e.data.size} bytes`);
+              audioChunks.push(e.data);
+            }
+          };
+        }
+        
+        // Start recording with timeslice to get data periodically
+        console.log('Starting recorders...');
+        videoRecorder.start(1000); // Get data every second
+        if (audioRecorder) {
+          audioRecorder.start(1000); // Get data every second
+        }
+        isRecording = true;
+        
+        // Start speech recognition
+        if (recognition && recognition.state !== 'running') {
+          try {
+            recognition.start();
+          } catch (e) {
+            // Already started, ignore
+          }
+        }
+        
+        statusMessage.textContent = 'Recording... Speak your answer.';
+      } catch (error) {
+        statusMessage.textContent = 'Error accessing camera/microphone. Please allow permissions.';
+        console.error('Media access error:', error);
+      }
+    }
+
+    // Stop recording
+    function stopRecording() {
+      console.log('stopRecording called');
+      if (recognition && recognition.state !== 'stopped') {
+        recognition.stop();
+      }
+      
+      // Request final data before stopping
+      if (videoRecorder && videoRecorder.state === 'recording') {
+        console.log('Stopping video recorder, requesting final data...');
+        videoRecorder.requestData(); // Request any remaining data
+        videoRecorder.stop();
+      }
+      
+      if (audioRecorder && audioRecorder.state === 'recording') {
+        console.log('Stopping audio recorder, requesting final data...');
+        audioRecorder.requestData(); // Request any remaining data
+        audioRecorder.stop();
+      }
+      
+      isRecording = false;
+    }
+
+    // Get recorded blobs - wait for recorders to stop
+    async function getRecordedBlobs() {
+      return new Promise((resolve) => {
+        let videoBlob = null;
+        let audioBlob = null;
+        let videoResolved = false;
+        let audioResolved = false;
+        let handlersSet = false;
+
+        // Set up handlers before stopping
+        if (videoRecorder) {
+          if (videoRecorder.state === 'recording' || videoRecorder.state === 'paused') {
+            videoRecorder.onstop = () => {
+              console.log(`Video recorder stopped. Chunks: ${videoChunks.length}`);
+              if (videoChunks.length > 0) {
+                videoBlob = new Blob(videoChunks, { type: 'video/webm' });
+                console.log(`Video blob created: ${videoBlob.size} bytes`);
+              } else {
+                console.warn('No video chunks available');
+              }
+              videoResolved = true;
+              checkComplete();
+            };
+            handlersSet = true;
+          } else if (videoRecorder.state === 'inactive' && videoChunks.length > 0) {
+            // Already stopped, create blob immediately
+            videoBlob = new Blob(videoChunks, { type: 'video/webm' });
+            console.log(`Video blob created from existing chunks: ${videoBlob.size} bytes`);
+            videoResolved = true;
+          } else {
+            videoResolved = true;
+          }
+        } else {
+          videoResolved = true;
+        }
+
+        if (audioRecorder) {
+          if (audioRecorder.state === 'recording' || audioRecorder.state === 'paused') {
+            audioRecorder.onstop = () => {
+              console.log(`Audio recorder stopped. Chunks: ${audioChunks.length}`);
+              if (audioChunks.length > 0) {
+                audioBlob = new Blob(audioChunks, { type: 'audio/webm' });
+                console.log(`Audio blob created: ${audioBlob.size} bytes`);
+              } else {
+                console.warn('No audio chunks available');
+              }
+              audioResolved = true;
+              checkComplete();
+            };
+            handlersSet = true;
+          } else if (audioRecorder.state === 'inactive' && audioChunks.length > 0) {
+            // Already stopped, create blob immediately
+            audioBlob = new Blob(audioChunks, { type: 'audio/webm' });
+            console.log(`Audio blob created from existing chunks: ${audioBlob.size} bytes`);
+            audioResolved = true;
+          } else {
+            audioResolved = true;
+          }
+        } else {
+          audioResolved = true;
+        }
+
+        function checkComplete() {
+          if (videoResolved && audioResolved) {
+            console.log(`Final blobs - Video: ${videoBlob ? videoBlob.size + ' bytes' : 'null'}, Audio: ${audioBlob ? audioBlob.size + ' bytes' : 'null'}`);
+            resolve({ video: videoBlob, audio: audioBlob });
+          }
+        }
+
+        // If both already resolved (no recorders or already stopped)
+        if (videoResolved && audioResolved && !handlersSet) {
+          checkComplete();
+        }
+      });
+    }
+
+    // Save current response
+    async function saveCurrentResponse() {
+      console.log(`Saving response for question ${currentQuestionIndex + 1}`);
+      console.log(`Recording state: ${isRecording}, Video recorder: ${videoRecorder ? videoRecorder.state : 'null'}, Audio recorder: ${audioRecorder ? audioRecorder.state : 'null'}`);
+      console.log(`Video chunks: ${videoChunks.length}, Audio chunks: ${audioChunks.length}`);
+      
+      if (isRecording) {
+        console.log('Stopping recording...');
+        stopRecording();
+        // Wait longer for recorders to process
+        await new Promise(resolve => setTimeout(resolve, 1000));
+      }
+      
+      const blobs = await getRecordedBlobs();
+      const transcript = transcriptText.textContent.trim();
+      
+      console.log(`Got blobs - Video: ${blobs.video ? blobs.video.size + ' bytes' : 'null'}, Audio: ${blobs.audio ? blobs.audio.size + ' bytes' : 'null'}`);
+      
+      // Update or add response for current question
+      const existingIndex = allResponses.findIndex(r => r.questionIndex === currentQuestionIndex);
+      const responseData = {
+        questionIndex: currentQuestionIndex,
+        question: questions[currentQuestionIndex],
+        transcript: transcript,
+        video_blob: blobs.video,
+        audio_blob: blobs.audio
+      };
+      
+      if (existingIndex >= 0) {
+        allResponses[existingIndex] = responseData;
+        console.log(`Updated response ${currentQuestionIndex + 1}`);
+      } else {
+        allResponses.push(responseData);
+        console.log(`Saved response ${currentQuestionIndex + 1}`);
+      }
+    }
+
+    // Advance to next question
+    async function advanceToNextQuestion() {
+      if (isFinished) return;
+      
+      console.log(`Advancing from question ${currentQuestionIndex + 1}`);
+      
+      // Save current response
+      await saveCurrentResponse();
+      
+      // Clear timer
+      if (timerInterval) {
+        clearInterval(timerInterval);
+        timerInterval = null;
+      }
+      
+      // Move to next question
+      currentQuestionIndex++;
+      
+      // Reset for next question
+      transcriptText.textContent = '';
+      transcriptContainer.style.display = 'none';
+      videoChunks = [];
+      audioChunks = [];
+      
+      // Update button visibility
+      updateButtonVisibility();
+      
+      // Check if all questions answered
+      if (currentQuestionIndex >= questions.length) {
+        // Show finish button instead of auto-finishing
+        isFinished = true;
+        stopRecording();
+        if (mediaStream) {
+          mediaStream.getTracks().forEach(track => track.stop());
+        }
+        videoContainer.style.display = 'none';
+        statusMessage.textContent = 'All questions completed. Click "Finish Interview" to submit.';
+        return;
+      }
+
+      // Show next question
+      showQuestion(currentQuestionIndex);
+    }
+
+    // Go to previous question
+    async function goToPreviousQuestion() {
+      if (currentQuestionIndex <= 0) return;
+      
+      console.log(`Going back to question ${currentQuestionIndex}`);
+      
+      // Save current response before going back
+      await saveCurrentResponse();
+      
+      // Clear timer
+      if (timerInterval) {
+        clearInterval(timerInterval);
+        timerInterval = null;
+      }
+      
+      // Move to previous question
+      currentQuestionIndex--;
+      
+      // Load previous response if exists
+      const prevResponse = allResponses.find(r => r.questionIndex === currentQuestionIndex);
+      if (prevResponse) {
+        transcriptText.textContent = prevResponse.transcript || '';
+        if (prevResponse.transcript) {
+          transcriptContainer.style.display = 'block';
+        }
+      } else {
+        transcriptText.textContent = '';
+        transcriptContainer.style.display = 'none';
+      }
+      
+      // Reset chunks
+      videoChunks = [];
+      audioChunks = [];
+      
+      // Update button visibility
+      updateButtonVisibility();
+      
+      // Show previous question
+      showQuestion(currentQuestionIndex);
+    }
+
+    // Update button visibility
+    function updateButtonVisibility() {
+      // Previous button - show if not on first question
+      prevBtn.style.display = currentQuestionIndex > 0 ? 'inline-block' : 'none';
+      
+      // Next button - show if not on last question
+      nextBtn.style.display = currentQuestionIndex < questions.length - 1 ? 'inline-block' : 'none';
+      
+      // Finish button - show only on last question
+      finishBtn.style.display = currentQuestionIndex === questions.length - 1 ? 'inline-block' : 'none';
+    }
+
+    // Show question
+    function showQuestion(index) {
+      questionText.textContent = questions[index];
+      progressText.textContent = `Question ${index + 1} of ${questions.length}`;
+      progressFill.style.width = `${((index + 1) / questions.length) * 100}%`;
+      
+      // Reset chunks for new question
+      videoChunks = [];
+      audioChunks = [];
+      
+      // Reset recorders
+      videoRecorder = null;
+      audioRecorder = null;
+      
+      startTimer();
+      startRecording();
+    }
+
+    // Finish interview
+    async function finishInterview() {
+      if (isFinished) return;
+      isFinished = true;
+      
+      console.log('Finishing interview, total responses:', allResponses.length);
+      statusMessage.textContent = 'Saving all responses...';
+      
+      // Save current response
+      await saveCurrentResponse();
+      
+      // Stop camera and all recording
+      stopRecording();
+      if (mediaStream) {
+        mediaStream.getTracks().forEach(track => {
+          track.stop();
+          console.log('Stopped track:', track.kind);
+        });
+        mediaStream = null;
+      }
+      videoContainer.style.display = 'none';
+      
+      // Wait for final recording to stop
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      
+      // Create FormData with all responses (sorted by questionIndex)
+      const formData = new FormData();
+      const sortedResponses = allResponses.sort((a, b) => a.questionIndex - b.questionIndex);
+      
+      console.log('Preparing to upload responses...');
+      console.log(`Total responses to upload: ${sortedResponses.length}`);
+      
+      for (let idx = 0; idx < sortedResponses.length; idx++) {
+        const response = sortedResponses[idx];
+        console.log(`Response ${idx + 1}:`, {
+          question: response.question.substring(0, 50),
+          hasVideo: !!response.video_blob,
+          videoSize: response.video_blob ? response.video_blob.size : 0,
+          hasAudio: !!response.audio_blob,
+          audioSize: response.audio_blob ? response.audio_blob.size : 0
+        });
+        
+        formData.append(`question_${idx}`, response.question);
+        formData.append(`transcript_${idx}`, response.transcript || '');
+        
+        if (response.video_blob && response.video_blob.size > 0) {
+          console.log(`Adding video ${idx + 1}: ${response.video_blob.size} bytes`);
+          formData.append(`video_${idx}`, response.video_blob, `video-q${idx+1}.webm`);
+        } else {
+          console.warn(`No video blob for question ${idx + 1}`);
+        }
+        
+        if (response.audio_blob && response.audio_blob.size > 0) {
+          console.log(`Adding audio ${idx + 1}: ${response.audio_blob.size} bytes`);
+          formData.append(`audio_${idx}`, response.audio_blob, `audio-q${idx+1}.webm`);
+        } else {
+          console.warn(`No audio blob for question ${idx + 1}`);
+        }
+      }
+      
+      console.log(`FormData prepared with ${sortedResponses.length} responses`);
+
+      // Submit to backend
+      try {
+        console.log('Submitting to server...');
+        const response = await fetch('/api/submit-all-responses', {
+          method: 'POST',
+          body: formData
+        });
+
+        const result = await response.json();
+        console.log('Server response:', result);
+        
+        if (response.ok) {
+          console.log('Success! Redirecting to completion...');
+          window.location.href = '/completion';
+        } else {
+          statusMessage.textContent = `Error: ${result.error || 'Failed to save responses'}`;
+          console.error('Upload error:', result);
+        }
+      } catch (error) {
+        statusMessage.textContent = 'Network error. Please check your connection.';
+        console.error('Network error:', error);
+      }
+    }
+
+    // Button event listeners
+    nextBtn.addEventListener('click', () => {
+      if (!isFinished) {
+        advanceToNextQuestion();
+      }
+    });
+
+    prevBtn.addEventListener('click', () => {
+      if (!isFinished) {
+        goToPreviousQuestion();
+      }
+    });
+
+    finishBtn.addEventListener('click', () => {
+      finishInterview();
+    });
+
+    // Initialize
+    updateButtonVisibility();
+    showQuestion(0);
+  </script>
+</body>
+</html>

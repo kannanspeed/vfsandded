@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Interview Complete</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎤</text></svg>">
+</head>
+<body class="completion-page">
+  <main class="completion-container">
+    <div class="completion-content">
+      <div class="success-icon">✓</div>
+      <h1>Thank You!</h1>
+      <p class="completion-message">Thank you for your answers. You will get your results as soon as possible.</p>
+      <a href="{{ url_for('logout') }}" class="logout-button">Logout</a>
+    </div>
+  </main>
+</body>
+</html>
+

@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Welcome</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎤</text></svg>">
+</head>
+<body class="welcome-page">
+  <main class="welcome-container">
+    <div class="welcome-content">
+      <h1>Welcome</h1>
+      <p class="user-email">{{ user_email }}</p>
+      
+      <div class="instructions">
+        <h2>Interview Instructions</h2>
+        <ul>
+          <li>You will answer <strong>{{ total_questions }} questions</strong></li>
+          <li>Each question has a <strong>{{ timer_duration }}-second</strong> time limit</li>
+          <li>Your camera will automatically turn on when you start</li>
+          <li>Speak clearly - your answers will be transcribed</li>
+          <li>All responses are automatically saved</li>
+        </ul>
+      </div>
+
+      <a href="{{ url_for('interview') }}" class="start-button">Start Interview</a>
+      
+      <a href="{{ url_for('logout') }}" class="logout-link">Logout</a>
+    </div>
+  </main>
+</body>
+</html>
+

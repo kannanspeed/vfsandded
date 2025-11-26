@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>My Answers</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body class="view-responses-page">
+  <main class="view-container">
+    <div class="view-header">
+      <h1>My Interview Answers</h1>
+      <p class="user-info">{{ user_email }}</p>
+      <div class="header-actions">
+        <a href="{{ url_for('welcome') }}" class="back-button">← Back</a>
+        <a href="{{ url_for('logout') }}" class="logout-link">Logout</a>
+      </div>
+    </div>
+
+    {% if error %}
+    <div class="error-banner">{{ error }}</div>
+    {% endif %}
+
+    {% if responses %}
+    <div class="responses-list">
+      {% for response in responses %}
+      <div class="response-card">
+        <div class="response-header">
+          <span class="question-number">Question {{ loop.index }}</span>
+          <span class="response-date">{{ response.created_at[:19] if response.created_at else 'N/A' }}</span>
+        </div>
+        
+        <h3 class="response-question">{{ response.question }}</h3>
+        
+        <div class="response-content">
+          <div class="transcript-section">
+            <p class="transcript-label">Your Answer:</p>
+            <p class="transcript-content">{{ response.transcript if response.transcript else 'No transcript available' }}</p>
+          </div>
+          
+          <div class="media-links">
+            {% if response.video_url %}
+            <a href="{{ response.video_url }}" target="_blank" class="media-link video-link">
+              📹 Download Video
+            </a>
+            {% endif %}
+            {% if response.audio_url %}
+            <a href="{{ response.audio_url }}" target="_blank" class="media-link audio-link">
+              🎵 Download Audio
+            </a>
+            {% endif %}
+          </div>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="no-responses">
+      <p>No responses found. Complete an interview to see your answers here.</p>
+      <a href="{{ url_for('interview') }}" class="start-button">Start Interview</a>
+    </div>
+    {% endif %}
+  </main>
+</body>
+</html>
+

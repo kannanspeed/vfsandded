@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: voice-to-text-interview
+    env: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn app:app
+    envVars:
+      - key: FLASK_SECRET_KEY
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_KEY
+        sync: false
+      - key: SUPABASE_BUCKET
+        value: responses
+      - key: SUPABASE_TABLE
+        value: voice_responses
+    healthCheckPath: /
+
